@@ -8,10 +8,25 @@ IA_BASE_URL = "https://api.groq.com/openai/v1"
 IA_MODEL = "llama-3.3-70b-versatile"
 DEFAULT_DURATION = 10
 
+def get_interfaces():
+    try:
+        result = sp.run(['tshark', '-D'], capture_output=True, text=True)
+        interfaces = []
+        for line in result.stdout.splitlines():
+            if line.strip():
+                parts = line.split('. ', 1)
+                if len(parts) == 2:
+                    idx = parts[0].strip()
+                    name = parts[1].strip()
+                    interfaces.append({'id': idx, 'display': f"{idx} - {name}"})
+        return interfaces
+    except Exception:
+        return []
+
 def capture_packets(interface, duration):
     try:
         cmd = [
-            'tshark', '-i', interface, '-a', f'duration:{duration}', 
+            'tshark', '-i', str(interface), '-a', f'duration:{duration}', 
             '-T', 'json', 
             '-e', 'frame.time', '-e', 'eth.src', '-e', 'eth.dst', '-e', 'frame.len'
         ]
@@ -46,7 +61,6 @@ def capture_packets(interface, duration):
         return []
 
 def plot_traffic(df):
-    # Removidos os parâmetros que estavam causando o conflito
     df['time'] = pd.to_datetime(df['timestamp'])
     df_grouped = df.groupby(df['time'].dt.floor('s'))['tamanho'].sum().reset_index()
     
@@ -74,7 +88,7 @@ def ia_prompt(df_resumo, user_api_key):
         Top 3 Origens (MAC): {df_resumo['top_origens']}
         Top 3 Destinos (MAC): {df_resumo['top_destinos']}
         Tamanho médio do quadro: {df_resumo['tamanho_medio']:.1f} bytes.
-        Identifique possíveis anomalias, padrões comuns (ex: broadcast) e explique o comportamento da rede com base nestes dados.
+        Identifique possíveis anomalias, padrões comuns e explique o comportamento da rede com base nestes dados.
         """
         
         response = client.chat.completions.create(
@@ -90,7 +104,16 @@ def dashboard():
     st.set_page_config(page_title="Wireshark+IA", layout="wide")
     st.title("Analisador de Tráfego de Enlace com IA")
     
-    interface_input = st.sidebar.text_input("Interface de Rede", value="wlp0s20f3")
+    st.sidebar.header("Configurações")
+    
+    interfaces = get_interfaces()
+    if interfaces:
+        interface_options = {iface['display']: iface['id'] for iface in interfaces}
+        selected_display = st.sidebar.selectbox("Interface de Rede", list(interface_options.keys()))
+        interface_input = interface_options[selected_display]
+    else:
+        interface_input = st.sidebar.text_input("Interface de Rede", value="1")
+        
     duration_input = st.sidebar.number_input("Duração da Captura (segundos)", min_value=5, max_value=120, value=DEFAULT_DURATION)
     
     if 'dados_captura' not in st.session_state:
